@@ -1,6 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  GoneException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PostsService } from './posts.service';
 import { Post } from './entities/post.entity';
 import { PostAuditLog } from './entities/post-audit-log.entity';
@@ -21,6 +25,9 @@ const makePost = (overrides: Partial<Post> = {}): Post =>
     updatedAt: new Date(),
     deletedAt: null,
     deletedBy: null,
+    moderationStatus: 'visible',
+    moderationHiddenAt: null,
+    moderationFlagId: null,
     ...overrides,
   }) as Post;
 
@@ -284,6 +291,122 @@ describe('PostsService', () => {
 
       await expect(service.findOne('post-1')).rejects.toBeInstanceOf(
         NotFoundException,
+      );
+    });
+
+    it('throws GoneException (410) for a moderation-hidden post', async () => {
+      repo.findOne.mockResolvedValue(makePost({ moderationStatus: 'hidden' }));
+
+      await expect(service.findOne('post-1')).rejects.toBeInstanceOf(
+        GoneException,
+      );
+    });
+  });
+
+  // ── moderation takedown ─────────────────────────────────────────────────────
+
+  describe('getModerationSnapshot', () => {
+    it('returns a content snapshot including deleted posts', async () => {
+      repo.findOne.mockResolvedValue(makePost({ title: 'T', content: 'C' }));
+
+      const snap = await service.getModerationSnapshot('post-1');
+
+      expect(repo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ withDeleted: true }),
+      );
+      expect(snap).toMatchObject({ id: 'post-1', title: 'T', content: 'C' });
+    });
+
+    it('returns null when the post is gone', async () => {
+      repo.findOne.mockResolvedValue(null);
+      await expect(service.getModerationSnapshot('x')).resolves.toBeNull();
+    });
+  });
+
+  describe('applyModerationTakedown', () => {
+    it('hides a visible post, writes an audit row, and returns the author', async () => {
+      const post = makePost({ authorId: 'author-9' });
+      repo.findOne.mockResolvedValue(post);
+      repo.save.mockImplementation((p: Post) => Promise.resolve(p));
+
+      const result = await service.applyModerationTakedown('post-1', {
+        hidden: true,
+        moderatorId: 'admin-1',
+        flagId: 'flag-1',
+      });
+
+      expect(post.moderationStatus).toBe('hidden');
+      expect(post.moderationHiddenAt).toBeInstanceOf(Date);
+      expect(post.moderationFlagId).toBe('flag-1');
+      expect(auditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          postId: 'post-1',
+          deletedBy: 'admin-1',
+          action: 'moderation_hidden',
+        }),
+      );
+      expect(result).toEqual({ authorId: 'author-9', changed: true });
+    });
+
+    it('restores a hidden post and clears the moderation fields', async () => {
+      const post = makePost({
+        moderationStatus: 'hidden',
+        moderationHiddenAt: new Date(),
+        moderationFlagId: 'flag-1',
+      });
+      repo.findOne.mockResolvedValue(post);
+      repo.save.mockImplementation((p: Post) => Promise.resolve(p));
+
+      const result = await service.applyModerationTakedown('post-1', {
+        hidden: false,
+        moderatorId: 'admin-1',
+        flagId: 'flag-1',
+      });
+
+      expect(post.moderationStatus).toBe('visible');
+      expect(post.moderationHiddenAt).toBeNull();
+      expect(post.moderationFlagId).toBeNull();
+      expect(auditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'moderation_unhidden' }),
+      );
+      expect(result.changed).toBe(true);
+    });
+
+    it('is a no-op (no audit row) when the post is already in the target state', async () => {
+      repo.findOne.mockResolvedValue(makePost({ moderationStatus: 'hidden' }));
+
+      const result = await service.applyModerationTakedown('post-1', {
+        hidden: true,
+        moderatorId: 'admin-1',
+        flagId: 'flag-1',
+      });
+
+      expect(result.changed).toBe(false);
+      expect(auditRepo.save).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFoundException when the post does not exist', async () => {
+      repo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.applyModerationTakedown('missing', {
+          hidden: true,
+          moderatorId: 'admin-1',
+          flagId: null,
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('findFeed moderation filter', () => {
+    it('excludes moderation-hidden posts', async () => {
+      queryBuilder.getMany.mockResolvedValue([]);
+
+      await service.findFeed(['author-1'], undefined, 20);
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        "post.moderationStatus = 'visible'",
       );
     });
   });

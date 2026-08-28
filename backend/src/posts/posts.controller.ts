@@ -194,6 +194,16 @@ export class PostsController {
     },
   })
   @ApiResponse({
+    status: 410,
+    description: 'Post removed by moderation',
+    schema: {
+      example: {
+        statusCode: 410,
+        message: 'This post has been removed for violating our content policy',
+      },
+    },
+  })
+  @ApiResponse({
     status: 500,
     description: 'Internal server error',
     schema: { example: { statusCode: 500, message: 'Internal server error' } },

@@ -1,6 +1,8 @@
 import {
   ForbiddenException,
+  GoneException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -15,6 +17,8 @@ import { PostDeletedEvent } from '../events/domain-events';
 
 @Injectable()
 export class PostsService {
+  private readonly logger = new Logger(PostsService.name);
+
   constructor(
     @InjectRepository(Post)
     private readonly postRepo: Repository<Post>,
@@ -47,7 +51,7 @@ export class PostsService {
     const skip = (page - 1) * limit;
 
     const [items, total] = await this.postRepo.findAndCount({
-      where: { deletedAt: IsNull() },
+      where: { deletedAt: IsNull(), moderationStatus: 'visible' },
       order: { createdAt: 'DESC' },
       skip,
       take: limit,
@@ -70,7 +74,7 @@ export class PostsService {
     const skip = (page - 1) * limit;
 
     const [items, total] = await this.postRepo.findAndCount({
-      where: { authorId, deletedAt: IsNull() },
+      where: { authorId, deletedAt: IsNull(), moderationStatus: 'visible' },
       order: { createdAt: 'DESC' },
       skip,
       take: limit,
@@ -90,6 +94,11 @@ export class PostsService {
     });
     if (!post) {
       throw new NotFoundException(`Post with ID ${id} not found`);
+    }
+    if (post.moderationStatus === 'hidden') {
+      throw new GoneException(
+        'This post has been removed for violating our content policy',
+      );
     }
     return this.toDto(post);
   }
@@ -152,6 +161,75 @@ export class PostsService {
     this.eventBus.publish(new PostDeletedEvent(id, deletedBy));
   }
 
+  /**
+   * Read-only content snapshot for moderation evidence. Returns `null` when
+   * the post does not exist (already hard-deleted). Includes soft-deleted and
+   * already-hidden posts so a report filed against them still captures state.
+   */
+  async getModerationSnapshot(
+    id: string,
+  ): Promise<Record<string, unknown> | null> {
+    const post = await this.postRepo.findOne({
+      where: { id },
+      withDeleted: true,
+    });
+    if (!post) return null;
+    return {
+      id: post.id,
+      title: post.title,
+      content: post.content,
+      authorId: post.authorId,
+      isPublished: post.isPublished,
+      isPremium: post.isPremium,
+      createdAt: post.createdAt,
+    };
+  }
+
+  /**
+   * Hide or restore a post as a moderation action. Unlike {@link softDelete}
+   * this performs no author check — it is only reachable from the admin-gated
+   * `/moderation` review flow — and it is reversible.
+   *
+   * Returns the affected post's `authorId` so the caller can notify the
+   * creator. Idempotent: re-hiding an already-hidden post (or restoring a
+   * visible one) succeeds without a second audit row.
+   */
+  async applyModerationTakedown(
+    postId: string,
+    opts: { hidden: boolean; moderatorId: string; flagId: string | null },
+  ): Promise<{ authorId: string; changed: boolean }> {
+    const post = await this.postRepo.findOne({
+      where: { id: postId, deletedAt: IsNull() },
+    });
+    if (!post) {
+      throw new NotFoundException(`Post with ID ${postId} not found`);
+    }
+
+    const nextStatus = opts.hidden ? 'hidden' : 'visible';
+    if (post.moderationStatus === nextStatus) {
+      return { authorId: post.authorId, changed: false };
+    }
+
+    post.moderationStatus = nextStatus;
+    post.moderationHiddenAt = opts.hidden ? new Date() : null;
+    post.moderationFlagId = opts.hidden ? opts.flagId : null;
+    await this.postRepo.save(post);
+
+    await this.auditRepo.save(
+      this.auditRepo.create({
+        postId,
+        deletedBy: opts.moderatorId,
+        action: opts.hidden ? 'moderation_hidden' : 'moderation_unhidden',
+      }),
+    );
+
+    this.logger.log(
+      `Post ${postId} ${opts.hidden ? 'hidden' : 'restored'} by moderator ${opts.moderatorId}`,
+    );
+
+    return { authorId: post.authorId, changed: true };
+  }
+
   /** @deprecated Use softDelete instead. Hard-deletes the post. */
   async remove(id: string): Promise<void> {
     const res = await this.postRepo.delete(id);
@@ -180,6 +258,7 @@ export class PostsService {
       .where('post.authorId IN (:...authorIds)', { authorIds })
       .andWhere('post.isPublished = :isPublished', { isPublished: true })
       .andWhere('post.deletedAt IS NULL')
+      .andWhere("post.moderationStatus = 'visible'")
       .orderBy('post.createdAt', 'DESC')
       .addOrderBy('post.id', 'DESC')
       .take(limit + 1);

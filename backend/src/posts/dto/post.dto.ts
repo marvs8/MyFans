@@ -65,6 +65,16 @@ export class PostDto {
   })
   @Expose()
   deletedAt: Date | null;
+
+  @ApiProperty({
+    example: 'visible',
+    enum: ['visible', 'hidden'],
+    description:
+      "Moderation visibility. 'hidden' means an admin took the post down; " +
+      'public fetches of a hidden post return 410.',
+  })
+  @Expose()
+  moderationStatus: 'visible' | 'hidden';
 }
 
 export class CreatePostDto {
@@ -134,7 +144,10 @@ export class UpdatePostDto {
   @MaxLength(10000)
   content?: string;
 
-  @ApiPropertyOptional({ example: true, description: 'Whether to publish post' })
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Whether to publish post',
+  })
   @IsOptional()
   @IsBoolean()
   isPublished?: boolean;

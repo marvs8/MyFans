@@ -6,6 +6,7 @@ import {
   UpdateDateColumn,
   DeleteDateColumn,
   OneToMany,
+  Index,
 } from 'typeorm';
 import { Like } from '../../likes/entities/like.entity';
 
@@ -34,6 +35,23 @@ export class Post {
 
   @OneToMany(() => Like, (like) => like.post)
   likes: Like[];
+
+  /**
+   * Moderation visibility. `visible` is the normal state; `hidden` means an
+   * admin took the post down through the `/moderation` flow. Hidden posts are
+   * excluded from list/feed queries and return 410 Gone on direct fetch.
+   */
+  @Column({ type: 'varchar', length: 16, default: 'visible' })
+  @Index()
+  moderationStatus: 'visible' | 'hidden';
+
+  /** When the post was hidden by moderation (null while visible). */
+  @Column({ type: 'timestamp', nullable: true })
+  moderationHiddenAt: Date | null;
+
+  /** The moderation flag whose review caused the current takedown. */
+  @Column({ type: 'uuid', nullable: true })
+  moderationFlagId: string | null;
 
   @CreateDateColumn()
   createdAt: Date;
