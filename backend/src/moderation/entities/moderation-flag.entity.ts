@@ -71,6 +71,29 @@ export class ModerationFlag {
   admin_notes: string | null;
 
   /**
+   * Evidence captured for this report, so admins and the audit trail retain
+   * context even after the content is taken down or edited:
+   *  - `reporter_urls` / `reporter_note`: supplied by the reporting fan.
+   *  - `snapshot`: server-captured copy of the content at report time.
+   *  - `captured_at`: ISO timestamp of the snapshot.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  evidence: {
+    reporter_urls?: string[];
+    reporter_note?: string;
+    snapshot?: Record<string, unknown>;
+    captured_at?: string;
+  } | null;
+
+  /** Set when a review of this flag hid the reported content. */
+  @Column({ type: 'timestamp', nullable: true })
+  takedown_at: Date | null;
+
+  /** Admin who performed the takedown recorded on this flag. */
+  @Column({ type: 'uuid', nullable: true })
+  takedown_by: string | null;
+
+  /**
    * Timestamp when the flag entered its current status.
    * Used to compute queue-age SLA metrics (how long a flag has been waiting).
    * Defaults to created_at on insert; updated whenever status changes.

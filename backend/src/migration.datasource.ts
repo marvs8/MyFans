@@ -15,6 +15,7 @@ import { CreateSocialLinksTable1748000000000 } from './social-link/1748000000000
 import { CreateCreatorOnchainMappings1749000000000 } from './creators/1749000000000-CreateCreatorOnchainMappings';
 import { CreateNotificationDurableState1750000000000 } from './notifications/1750000000000-CreateNotificationDurableState';
 import { CreateUserWalletLinks1751000000000 } from './auth-module/1751000000000-CreateUserWalletLinks';
+import { AddModerationEvidenceAndTakedown1752000000000 } from './moderation/1752000000000-AddModerationEvidenceAndTakedown';
 
 // ── Feature module entities (all canonically wired or transitively available) ─
 import { User } from './users/entities/user.entity';
@@ -72,6 +73,7 @@ export const migrationDataSource = new DataSource({
     CreateCreatorOnchainMappings1749000000000,
     CreateNotificationDurableState1750000000000,
     CreateUserWalletLinks1751000000000,
+    AddModerationEvidenceAndTakedown1752000000000,
   ],
   entities: [
     User,

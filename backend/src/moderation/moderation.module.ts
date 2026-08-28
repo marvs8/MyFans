@@ -7,12 +7,16 @@ import { ModerationSlaService } from './moderation-sla.service';
 import { ModerationController } from './moderation.controller';
 import { AdminAuditModule } from '../admin-audit/admin-audit.module';
 import { LoggingModule } from '../common/logging.module';
+import { PostsModule } from '../posts/posts.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([ModerationFlag, ModerationAuditLog]),
     AdminAuditModule,
     LoggingModule,
+    PostsModule,
+    NotificationsModule,
   ],
   controllers: [ModerationController],
   providers: [ModerationService, ModerationSlaService],

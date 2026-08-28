@@ -71,8 +71,21 @@ export class ModerationController {
   @Patch('flags/:id/review')
   @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '[Admin] Review / update a moderation flag' })
+  @ApiOperation({
+    summary: '[Admin] Review / update a moderation flag',
+    description:
+      'Set `takedown: true` to hide the reported content (public fetches then ' +
+      'return 410, the feed drops it) and notify the creator; `takedown: false` ' +
+      'restores content a prior review of this flag hid.',
+  })
   @ApiResponse({ status: 200, description: 'Flag updated' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Takedown requested for a content type that does not support it',
+  })
+  @ApiResponse({ status: 403, description: 'Caller is not an admin' })
+  @ApiResponse({ status: 404, description: 'Flag not found' })
   reviewFlag(
     @CurrentUser() user: JwtUserPayload,
     @Param('id', ParseUUIDPipe) id: string,
